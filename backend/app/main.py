@@ -176,7 +176,7 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
             select(Alert).where(Alert.cleared_at.is_not(None)).order_by(Alert.cleared_at.desc()).limit(20)
         ).all()
         cleared_rows = [
-            {"alert": alert, "lasted": alerts.format_duration((alert.cleared_at - alert.raised_at).total_seconds())}
+            {"alert": alert, "lasted": alerts.alert_duration(alert)}
             for alert in cleared
         ]
         context = {

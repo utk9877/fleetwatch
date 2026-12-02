@@ -375,3 +375,34 @@ def test_database_rejects_duplicate_positions_and_nodes_within_a_rollout(session
         with pytest.raises(IntegrityError):
             session.commit()
         session.rollback()
+
+
+def test_a_result_claiming_success_for_another_tag_does_not_succeed_the_step(tmp_path):
+    fleet = Fleet(tmp_path)
+    assert fleet.start("v3").status_code == 303
+    fleet.tick()
+    command = fleet.poll("local-1")
+
+    fleet.report("local-1", command["id"], {**SUCCEEDED, "new_tag": "v2"})
+    fleet.tick()
+
+    rollout = fleet.latest()
+    assert [step["status"] for step in rollout["steps"]] == ["failed", "not_started", "not_started"]
+    assert rollout["status"] == "failed"
+
+
+def test_database_rejects_a_second_command_for_one_rollout_step(tmp_path):
+    fleet = Fleet(tmp_path)
+    fleet.start("v2")
+    fleet.tick()
+    with fleet.sessions() as session:
+        step_id = session.scalars(select(RolloutStep.id).order_by(RolloutStep.position)).first()
+        session.execute(
+            text(
+                "insert into commands (node_name, action, tag, rollout_step_id, status, created_at) "
+                "values ('local-1', 'deploy', 'v2', :step, 'queued', '2026-12-03 10:00:00')"
+            ),
+            {"step": step_id},
+        )
+        with pytest.raises(IntegrityError):
+            session.commit()

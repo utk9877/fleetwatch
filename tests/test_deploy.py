@@ -141,3 +141,37 @@ def test_invalid_tag_runs_nothing(tag):
 def test_valid_tag_shapes_are_accepted(tag):
     docker = FakeDocker(running_tag="v1")
     assert run_deploy(docker, tag)["status"] == "succeeded"
+
+
+def make_agent_config(tmp_path):
+    from agent.agent import Config
+
+    return Config(
+        url="http://backend", token="t", node_name="local-1", cloud="local", app=TARGET,
+        health_url="http://127.0.0.1:8081/health", state_dir=tmp_path, heartbeat_seconds=15.0,
+        command_poll_seconds=3.0,
+    )
+
+
+def test_same_command_id_with_a_different_tag_is_not_treated_as_a_replay(tmp_path, monkeypatch):
+    import threading
+
+    from agent import agent as agent_module
+
+    deployed, posted = [], []
+
+    def fake_deploy(tag, *_args, **_kwargs):
+        deployed.append(tag)
+        return {"status": "succeeded", "new_tag": tag, "restored_tag": None, "rolled_back": False,
+                "deploy_seconds": 1.0, "rollback_seconds": None, "error": None, "logs_tail": None}
+
+    monkeypatch.setattr(agent_module.deploy, "deploy", fake_deploy)
+    monkeypatch.setattr(agent_module, "post_result", lambda _c, i, r, _s: posted.append((i, r["new_tag"])))
+    config = make_agent_config(tmp_path)
+    stop = threading.Event()
+
+    agent_module.handle_command(config, {"id": 1, "action": "deploy", "tag": "v2"}, stop)
+    agent_module.handle_command(config, {"id": 1, "action": "deploy", "tag": "v3"}, stop)
+
+    assert deployed == ["v2", "v3"]
+    assert posted == [(1, "v2"), (1, "v3")]

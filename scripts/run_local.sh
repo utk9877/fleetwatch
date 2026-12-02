@@ -114,19 +114,19 @@ start_agent() {
     *) echo "unknown agent '$name', expected local-1, local-2 or local-3" >&2; exit 1 ;;
   esac
   mkdir -p "state/$name"
-  if is_running "$name" agent agent.py; then
+  if is_running "$name" agent agent.agent; then
     echo "$name is already running" >&2
     exit 1
   fi
   AGENT_TOKEN="$(env_value local/backend.env AGENT_TOKEN)" \
-    nohup .venv/bin/python agent/agent.py --env-file "$node_env" \
+    nohup .venv/bin/python -m agent.agent --env-file "$node_env" \
     > "state/$name/agent.log" 2>&1 &
   echo $! > "$(pid_file "$name" agent)"
   echo "started $name"
 }
 
 stop_agent() {
-  stop_process "$1" agent agent.py
+  stop_process "$1" agent agent.agent
 }
 
 remove_app_containers() {

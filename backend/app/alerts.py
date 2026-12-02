@@ -14,6 +14,10 @@ def format_duration(seconds: float) -> str:
     return f"{seconds // 60}m {seconds % 60}s"
 
 
+def alert_duration(alert) -> str:
+    return format_duration((alert.cleared_at - alert.raised_at).total_seconds())
+
+
 def find_active(session: Session, node_name: str, type: AlertType) -> Alert | None:
     return session.scalars(
         select(Alert).where(Alert.node_name == node_name, Alert.type == type, Alert.cleared_at.is_(None))

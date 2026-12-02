@@ -15,7 +15,7 @@ from pathlib import Path
 import psutil
 import requests
 
-import deploy
+from . import deploy
 
 AGENT_VERSION = "1.0.0"
 RESULT_ATTEMPTS = 5

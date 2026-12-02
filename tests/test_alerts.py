@@ -172,3 +172,14 @@ def test_database_rejects_a_second_active_alert(session):
 @pytest.mark.parametrize("seconds,text", [(0, "0s"), (59, "59s"), (60, "1m 0s"), (130, "2m 10s")])
 def test_format_duration(seconds, text):
     assert alerts.format_duration(seconds) == text
+
+
+def test_cleared_down_alert_lasted_matches_the_recovered_message(session, settings):
+    session.add(make_node("aws-2", T0))
+    session.commit()
+    alerts.check_down(session, settings, T0 + timedelta(seconds=47))
+    recovered_at = T0 + timedelta(seconds=130)
+
+    message = alerts.clear_down(session, "aws-2", recovered_at)
+
+    assert alerts.alert_duration(all_alerts(session)[0]) in message
