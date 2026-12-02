@@ -1,3 +1,5 @@
+import json
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -5,10 +7,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
+from agent import agent as agent_module
 from backend.app import config, rollouts
 from backend.app.db import Command, Rollout, RolloutStatus, RolloutStep, StepStatus, create_session_factory
 from backend.app.main import create_app
 from tests.test_alerts import AUTH, make_node, make_settings
+from tests.test_deploy import make_agent_config
 
 NODES = ["local-1", "local-2", "local-3"]
 BEARER = {"Authorization": "Bearer token"}
@@ -82,7 +86,7 @@ class Fleet:
 
     def command_rows(self):
         with self.sessions() as session:
-            return list(session.scalars(select(Command).order_by(Command.id)))
+            return list(session.scalars(select(Command).order_by(Command.created_at)))
 
 
 @pytest.fixture
@@ -178,13 +182,24 @@ def test_server_that_never_answers_times_out_and_halts_the_rollout(fleet):
     rollout = fleet.latest()
     assert step_statuses(rollout) == ["timed_out", "not_started", "not_started"]
     assert rollout["status"] == "failed"
-    assert rollout["steps"][0]["error"] == "no result after 180 s"
+    waited = fleet.settings.deploy_timeout_seconds
+    assert rollout["steps"][0]["error"] == f"no result after {waited} s"
     assert messages == [
-        "❌ ROLLOUT v2 FAILED on local-1 (no result after 180 s). 2 servers untouched."
+        f"❌ ROLLOUT v2 FAILED on local-1 (no result after {waited} s). 2 servers untouched."
     ]
     assert fleet.poll("local-1") is None
-    assert fleet.report("local-1", command["id"], SUCCEEDED).json() == {"status": "ignored"}
-    assert step_statuses(fleet.latest())[0] == "timed_out"
+    assert fleet.command_rows()[0].result_json is None
+
+    assert fleet.report("local-1", command["id"], SUCCEEDED).json() == {"status": "stored"}
+
+    assert json.loads(fleet.command_rows()[0].result_json)["new_tag"] == "v2"
+    fleet.tick()
+    late = fleet.latest()
+    assert step_statuses(late) == ["timed_out", "not_started", "not_started"]
+    assert late["status"] == "failed"
+    assert late["steps"][0]["error"] == f"no result after {waited} s"
+    assert fleet.report("local-1", command["id"], FAILED_AND_ROLLED_BACK).json() == {"status": "ignored"}
+    assert json.loads(fleet.command_rows()[0].result_json)["new_tag"] == "v2"
 
 
 def test_server_already_on_the_tag_is_skipped_without_a_command(tmp_path):
@@ -295,7 +310,7 @@ def test_result_for_an_unknown_command_or_another_nodes_command_is_rejected(flee
     fleet.tick()
     command = fleet.poll("local-1")
 
-    assert fleet.report("local-1", command["id"] + 100, SUCCEEDED).status_code == 404
+    assert fleet.report("local-1", str(uuid.uuid4()), SUCCEEDED).status_code == 404
     assert fleet.report("local-2", command["id"], SUCCEEDED).status_code == 404
     assert fleet.report("local-1", command["id"], {**SUCCEEDED, "status": "bogus"}).status_code == 422
     assert fleet.command_rows()[0].status.value == "sent"
@@ -353,28 +368,70 @@ def test_database_rejects_a_second_running_rollout(session):
         session.commit()
 
 
+@pytest.fixture
+def parent_rollout_id(session):
+    rollout = Rollout(tag="v1", status=RolloutStatus.succeeded, started_at=config.clock())
+    session.add(rollout)
+    session.commit()
+    return rollout.id
+
+
 @pytest.mark.parametrize(
     "insert",
     [
         "INSERT INTO rollouts (tag, status, started_at) VALUES ('v2', 'bogus', '2026-12-03')",
-        "INSERT INTO rollout_steps (rollout_id, position, node_name, status, rolled_back) VALUES (1, 1, 'n', 'bogus', 0)",
-        "INSERT INTO commands (node_name, action, tag, status, created_at) VALUES ('n', 'deploy', 'v2', 'bogus', '2026-12-03')",
-        "INSERT INTO commands (node_name, action, tag, status, created_at) VALUES ('n', 'reboot', 'v2', 'queued', '2026-12-03')",
+        "INSERT INTO rollout_steps (rollout_id, position, node_name, status, rolled_back) VALUES (:rollout, 1, 'n', 'bogus', 0)",
+        "INSERT INTO commands (id, node_name, action, tag, status, created_at) VALUES (:id, 'n', 'deploy', 'v2', 'bogus', '2026-12-03')",
+        "INSERT INTO commands (id, node_name, action, tag, status, created_at) VALUES (:id, 'n', 'reboot', 'v2', 'queued', '2026-12-03')",
     ],
 )
-def test_database_rejects_values_outside_the_status_enums(session, insert):
-    with pytest.raises(IntegrityError):
-        session.execute(text(insert))
+def test_database_rejects_values_outside_the_status_enums(session, parent_rollout_id, insert):
+    with pytest.raises(IntegrityError, match="CHECK constraint failed"):
+        session.execute(text(insert), {"rollout": parent_rollout_id, "id": str(uuid.uuid4())})
 
 
-def test_database_rejects_duplicate_positions_and_nodes_within_a_rollout(session):
-    session.add(RolloutStep(rollout_id=1, position=1, node_name="a", status=StepStatus.pending))
+def test_database_rejects_duplicate_positions_and_nodes_within_a_rollout(session, parent_rollout_id):
+    session.add(RolloutStep(rollout_id=parent_rollout_id, position=1, node_name="a", status=StepStatus.pending))
     session.commit()
     for position, node in ((1, "b"), (2, "a")):
-        session.add(RolloutStep(rollout_id=1, position=position, node_name=node, status=StepStatus.pending))
-        with pytest.raises(IntegrityError):
+        session.add(RolloutStep(rollout_id=parent_rollout_id, position=position, node_name=node, status=StepStatus.pending))
+        with pytest.raises(IntegrityError, match="UNIQUE constraint failed"):
             session.commit()
         session.rollback()
+
+
+def test_database_rejects_a_rollout_step_with_no_rollout(session):
+    with pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"):
+        session.execute(
+            text(
+                "INSERT INTO rollout_steps (rollout_id, position, node_name, status, rolled_back) "
+                "VALUES (999, 1, 'n', 'pending', 0)"
+            )
+        )
+
+
+def test_database_rejects_a_command_with_no_rollout_step(session):
+    with pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"):
+        session.execute(
+            text(
+                "INSERT INTO commands (id, node_name, action, tag, rollout_step_id, status, created_at) "
+                "VALUES (:id, 'n', 'deploy', 'v2', 999, 'queued', '2026-12-03')"
+            ),
+            {"id": str(uuid.uuid4())},
+        )
+
+
+def test_database_accepts_a_step_and_command_that_have_real_parents(session, parent_rollout_id):
+    step = RolloutStep(rollout_id=parent_rollout_id, position=1, node_name="a", status=StepStatus.pending)
+    session.add(step)
+    session.commit()
+    session.add(
+        Command(
+            id=str(uuid.uuid4()), node_name="a", action="deploy", tag="v2", rollout_step_id=step.id,
+            status="queued", created_at=config.clock(),
+        )
+    )
+    session.commit()
 
 
 def test_a_result_claiming_success_for_another_tag_does_not_succeed_the_step(tmp_path):
@@ -397,11 +454,73 @@ def test_database_rejects_a_second_command_for_one_rollout_step(tmp_path):
     fleet.tick()
     with fleet.sessions() as session:
         step_id = session.scalars(select(RolloutStep.id).order_by(RolloutStep.position)).first()
-        with pytest.raises(IntegrityError):
+        with pytest.raises(IntegrityError, match="UNIQUE constraint failed"):
             session.execute(
                 text(
-                    "insert into commands (node_name, action, tag, rollout_step_id, status, created_at) "
-                    "values ('local-1', 'deploy', 'v2', :step, 'queued', '2026-12-03 10:00:00')"
+                    "insert into commands (id, node_name, action, tag, rollout_step_id, status, created_at) "
+                    "values (:id, 'local-1', 'deploy', 'v2', :step, 'queued', '2026-12-03 10:00:00')"
                 ),
-                {"step": step_id},
+                {"id": str(uuid.uuid4()), "step": step_id},
             )
+
+
+def test_command_ids_are_uuid4_strings(fleet):
+    fleet.start("v2")
+    fleet.tick()
+
+    command = fleet.poll("local-1")
+
+    assert isinstance(command["id"], str)
+    assert uuid.UUID(command["id"]).version == 4
+
+
+def test_oldest_command_is_returned_even_when_its_id_sorts_last(session):
+    first, second = sorted(str(uuid.uuid4()) for _ in range(2))
+    earlier, later = config.clock(), config.clock() + timedelta(seconds=5)
+    for command_id, created_at in ((second, earlier), (first, later)):
+        session.add(
+            Command(
+                id=command_id, node_name="a", action="deploy", tag="v2", status="queued", created_at=created_at,
+            )
+        )
+    session.commit()
+
+    command = rollouts.next_command(session, "a", config.clock())
+
+    assert command.id == second
+
+
+def test_command_id_from_a_rebuilt_database_is_not_mistaken_for_a_saved_one(tmp_path, monkeypatch):
+    import threading
+
+    deployed = []
+
+    def fake_deploy(tag, *_args, **_kwargs):
+        deployed.append(tag)
+        return SUCCEEDED
+
+    monkeypatch.setattr(agent_module.deploy, "deploy", fake_deploy)
+    monkeypatch.setattr(agent_module, "post_result", lambda *_args: None)
+    agent_config = make_agent_config(tmp_path / "agent_state")
+    stop = threading.Event()
+    seen = []
+    for database in ("first", "rebuilt"):
+        (tmp_path / database).mkdir()
+        fleet = Fleet(tmp_path / database)
+        fleet.start("v2")
+        fleet.tick()
+        command = fleet.poll("local-1")
+        seen.append(command["id"])
+        agent_module.handle_command(agent_config, command, stop)
+
+    assert seen[0] != seen[1]
+    assert deployed == ["v2", "v2"]
+
+
+def test_deploy_timeout_defaults_to_300_seconds(monkeypatch):
+    monkeypatch.setenv("AGENT_TOKEN", "token")
+    monkeypatch.setenv("ADMIN_PASSWORD", "pw")
+    monkeypatch.delenv("DEPLOY_TIMEOUT_SECONDS", raising=False)
+
+    assert config.load_settings().deploy_timeout_seconds == 300
+    assert make_settings("unused").deploy_timeout_seconds == 300

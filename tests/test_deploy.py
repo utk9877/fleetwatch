@@ -12,9 +12,11 @@ class FakeDocker:
         self.broken_tags = broken_tags
         self.logs = logs
         self.calls = []
+        self.timeouts = {}
 
     def run(self, command, timeout):
         self.calls.append(command)
+        self.timeouts[command[1]] = timeout
         action = command[1]
         if action == "inspect":
             return (0, f"{TARGET.image}:{self.running_tag}\n", "") if self.running_tag else (1, "", "no such container")
@@ -175,3 +177,33 @@ def test_same_command_id_with_a_different_tag_is_not_treated_as_a_replay(tmp_pat
 
     assert deployed == ["v2", "v3"]
     assert posted == [(1, "v2"), (1, "v3")]
+
+
+AGENT_ENV = {"APP_IMAGE": "reg/demo", "FLEETWATCH_URL": "http://backend", "AGENT_TOKEN": "t"}
+
+
+def agent_config_from_env(monkeypatch, **extra):
+    from agent.agent import load_config
+
+    monkeypatch.delenv("PULL_TIMEOUT_SECONDS", raising=False)
+    for name, value in {**AGENT_ENV, **extra}.items():
+        monkeypatch.setenv(name, value)
+    return load_config()
+
+
+def test_docker_pull_gets_the_default_pull_timeout_of_120_seconds(monkeypatch):
+    docker = FakeDocker(running_tag="v1")
+    app = agent_config_from_env(monkeypatch).app
+
+    deploy("v2", app, docker.run, docker.check_health, Sleeper())
+
+    assert docker.timeouts["pull"] == 120
+
+
+def test_docker_pull_gets_the_configured_pull_timeout(monkeypatch):
+    docker = FakeDocker(running_tag="v1")
+    app = agent_config_from_env(monkeypatch, PULL_TIMEOUT_SECONDS="45").app
+
+    deploy("v2", app, docker.run, docker.check_health, Sleeper())
+
+    assert docker.timeouts["pull"] == 45
