@@ -203,7 +203,7 @@ fleetwatch/
 │   ├── run_local.sh         # macOS: backend + 3 agents, one command, Ctrl+C stops all
 │   ├── install_backend.sh   # Ubuntu (EC2) only
 │   └── install_agent.sh     # Ubuntu (EC2) only
-├── tests/ (test_alerts.py, test_rollouts.py, test_deploy.py)
+├── tests/ (test_alerts.py, test_rollouts.py, test_deploy.py, test_agent_config.py, test_stats.py)
 ├── scripts/e2e_local.py     # real end-to-end check on the Mac (not run in CI)
 └── .github/workflows/tests.yml
 ```
@@ -444,6 +444,12 @@ Time is injected through `config.clock()`.
   - a failed health check rolls back to `prev_tag`
   - a pull failure leaves the old container alone
   - an invalid tag runs nothing
+  - a repeated command id carrying a different tag is executed, not replayed
+- **`test_agent_config.py`** (`load_config()`, env set with `monkeypatch`):
+  - `STATE_DIR` defaults to `/var/lib/fleetwatch-agent` when `CLOUD=aws`, and to `./state/<NODE_NAME>` otherwise
+- **`test_stats.py`** (figures computed from rows the test inserts):
+  - median and max over an even and an odd number of samples
+  - every figure is `null` rather than an error when there is no data yet
 - **`.github/workflows/tests.yml`:** Ubuntu runner, Python 3.12, `pytest -q`. This is free for public repos.
 
 ### 8.7 Docs
