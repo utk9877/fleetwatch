@@ -1,5 +1,7 @@
+import asyncio
 import logging
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -10,9 +12,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import config
+from . import alerts, config
 from .auth import require_admin, require_agent
-from .db import Node, create_session_factory
+from .db import Alert, Node, create_session_factory
+from .notify import notify
 
 logger = logging.getLogger("fleetwatch")
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
@@ -40,6 +43,7 @@ def configure_logging() -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(formatter)
     logging.basicConfig(level=logging.INFO, handlers=[handler])
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def seconds_ago_text(seconds: float) -> str:
@@ -51,11 +55,38 @@ def seconds_ago_text(seconds: float) -> str:
     return f"{seconds // 3600} h ago"
 
 
+def log_tick_failure(task: asyncio.Task) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        logger.error("tick loop crashed, alerts have stopped", exc_info=task.exception())
+
+
+def run_tick(sessions, settings: config.Settings) -> None:
+    with sessions() as session:
+        now = config.clock()
+        messages = alerts.check_down(session, settings, now) + alerts.check_disk(session, settings, now)
+    for message in messages:
+        notify(settings, message)
+
+
+async def tick_loop(sessions, settings: config.Settings) -> None:
+    while True:
+        await asyncio.to_thread(run_tick, sessions, settings)
+        await asyncio.sleep(settings.tick_seconds)
+
+
 def create_app(settings: config.Settings | None = None) -> FastAPI:
     configure_logging()
     settings = settings or config.load_settings()
     sessions = create_session_factory(settings.database_path)
-    app = FastAPI(title="FleetWatch")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        task = asyncio.create_task(tick_loop(sessions, settings))
+        task.add_done_callback(log_tick_failure)
+        yield
+        task.cancel()
+
+    app = FastAPI(title="FleetWatch", lifespan=lifespan)
     app.state.settings = settings
 
     def get_session():
@@ -77,6 +108,9 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
             setattr(node, field, value)
         node.last_seen = now
         session.commit()
+        recovered = alerts.clear_down(session, node.name, now)
+        if recovered:
+            notify(settings, recovered)
         logger.info("heartbeat from %s cpu=%.1f%% mem=%.1f%%", node.name, node.cpu_percent, node.mem_percent)
         return {"status": "ok"}
 
@@ -92,6 +126,33 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
             }
             for node in nodes
         ]
-        return templates.TemplateResponse(request, "dashboard.html", {"rows": rows})
+        active = session.scalars(select(Alert).where(Alert.cleared_at.is_(None)).order_by(Alert.raised_at.desc())).all()
+        cleared = session.scalars(
+            select(Alert).where(Alert.cleared_at.is_not(None)).order_by(Alert.cleared_at.desc()).limit(20)
+        ).all()
+        cleared_rows = [
+            {"alert": alert, "lasted": alerts.format_duration((alert.cleared_at - alert.raised_at).total_seconds())}
+            for alert in cleared
+        ]
+        context = {"rows": rows, "active_alerts": active, "cleared_alerts": cleared_rows}
+        return templates.TemplateResponse(request, "dashboard.html", context)
+
+    @app.get("/api/state", dependencies=[Depends(require_admin)])
+    def state(session: Session = Depends(get_session)) -> dict:
+        now = config.clock()
+        nodes = session.scalars(select(Node).order_by(Node.name)).all()
+        active = session.scalars(select(Alert).where(Alert.cleared_at.is_(None)).order_by(Alert.raised_at)).all()
+        return {
+            "nodes": [
+                {
+                    **{column: getattr(node, column) for column in Node.__table__.columns.keys()},
+                    "status": "up" if node.is_up(now, settings.down_after_seconds) else "down",
+                }
+                for node in nodes
+            ],
+            "alerts": [
+                {column: getattr(alert, column) for column in Alert.__table__.columns.keys()} for alert in active
+            ],
+        }
 
     return app

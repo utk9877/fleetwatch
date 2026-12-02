@@ -39,5 +39,34 @@
   <tr><td colspan="9">No servers have reported yet.</td></tr>
   {% endfor %}
 </table>
+<h2>Alerts</h2>
+<table>
+  <tr><th>Server</th><th>Type</th><th>Message</th><th>Raised</th></tr>
+  {% for alert in active_alerts %}
+  <tr>
+    <td>{{ alert.node_name }}</td>
+    <td>{{ alert.type.value }}</td>
+    <td>{{ alert.message }}</td>
+    <td>{{ alert.raised_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="4">No active alerts.</td></tr>
+  {% endfor %}
+</table>
+<h3>Recently cleared</h3>
+<table>
+  <tr><th>Server</th><th>Type</th><th>Message</th><th>Raised</th><th>Lasted</th></tr>
+  {% for row in cleared_alerts %}
+  <tr>
+    <td>{{ row.alert.node_name }}</td>
+    <td>{{ row.alert.type.value }}</td>
+    <td>{{ row.alert.message }}</td>
+    <td>{{ row.alert.raised_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</td>
+    <td>{{ row.lasted }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5">No cleared alerts yet.</td></tr>
+  {% endfor %}
+</table>
 </body>
 </html>

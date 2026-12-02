@@ -21,6 +21,9 @@ class Settings:
     admin_password: str
     database_path: str
     down_after_seconds: int
+    discord_webhook_url: str
+    disk_alert_percent: float
+    tick_seconds: float
 
 
 def load_settings() -> Settings:
@@ -30,4 +33,7 @@ def load_settings() -> Settings:
         admin_password=required("ADMIN_PASSWORD"),
         database_path=os.environ.get("DATABASE_PATH", "./fleetwatch.db"),
         down_after_seconds=int(os.environ.get("DOWN_AFTER_SECONDS", "45")),
+        discord_webhook_url=os.environ.get("DISCORD_WEBHOOK_URL", ""),
+        disk_alert_percent=float(os.environ.get("DISK_ALERT_PERCENT", "90")),
+        tick_seconds=float(os.environ.get("TICK_SECONDS", "2")),
     )
