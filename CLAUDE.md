@@ -23,7 +23,7 @@ Record every unspecified choice under **Decisions** in `README.md`.
   `no-comments` on the diff; `interrogate` at M3 and M5 only; check the comment budget; commit
   `type(scope): subject`.
 - **$0 total.** No paid service or extra sign-in. Only a Discord webhook and public Docker Hub images.
-- Dev machine is a **Mac**; servers are **AWS EC2 Ubuntu 24.04** only. ~1,000 lines of Python excluding tests, plain functions, no clever abstractions.
+- Dev machine is a **Mac**; servers are **AWS EC2 Ubuntu 24.04** only. At most 1,400 lines of Python excluding tests, plain functions, no clever abstractions.
 
 ## pstack
 

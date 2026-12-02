@@ -10,7 +10,7 @@ You are building **FleetWatch** from scratch in this repository.
 - Follow this spec exactly. Don't add features that aren't listed here.
 - Don't stop to ask questions unless you are truly blocked. When something is unspecified, pick the simplest option that works and record it in the README under **"Decisions"**.
 - Build in the milestone order in section 9. Each milestone ends with the quality gate in section 2.3.
-- Keep it small: about **1,000 lines of Python in total, not counting tests**. Use plain functions and no clever abstractions.
+- Keep it small: at most **1,400 lines of Python in total, not counting tests**, `stats.py` included. Use plain functions and no clever abstractions. Don't compress code to stay under the cap; remove duplication if you need room. Report the final count at M5.
 - Everything must cost **$0** to build and run (section 4).
 - **Machines involved:**
   - **Development:** a **Mac** (macOS, Apple Silicon or Intel) with Docker Desktop. There is no Linux or Windows dev machine.
@@ -213,10 +213,17 @@ fleetwatch/
 | `nodes` | `name` (PK), `cloud`, `hostname`, `os`, `cpu_percent`, `mem_percent`, `disk_percent`, `app_tag`, `app_healthy`, `agent_cpu_percent`, `agent_rss_mb`, `first_seen`, `last_seen` |
 | `alerts` | `id`, `node_name`, `type` (`down`\|`disk`), `message`, `raised_at`, `cleared_at` (null = active), `last_seen_at_raise` |
 | `rollouts` | `id`, `tag`, `status` (`running`\|`succeeded`\|`failed`), `started_at`, `finished_at`, `message` |
-| `rollout_steps` | `id`, `rollout_id`, `position`, `node_name`, `status` (`pending`\|`in_progress`\|`succeeded`\|`skipped`\|`failed`\|`timed_out`\|`not_started`), `started_at`, `finished_at`, `deploy_seconds`, `rolled_back`, `rollback_seconds`, `error` |
-| `commands` | `id`, `node_name`, `action` (`deploy`), `tag`, `rollout_step_id`, `status` (`queued`\|`sent`\|`done`), `created_at`, `sent_at`, `completed_at`, `result_json` |
+| `rollout_steps` | `id`, `rollout_id` (FK -> `rollouts.id`), `position`, `node_name`, `status` (`pending`\|`in_progress`\|`succeeded`\|`skipped`\|`failed`\|`timed_out`\|`not_started`), `started_at`, `finished_at`, `deploy_seconds`, `rolled_back`, `rollback_seconds`, `error` |
+| `commands` | `id` (UUID4 string), `node_name`, `action` (`deploy`), `tag`, `rollout_step_id` (FK -> `rollout_steps.id`, unique, null for a command outside a rollout), `status` (`queued`\|`sent`\|`done`), `created_at`, `sent_at`, `completed_at`, `result_json` |
 
 Create tables at startup (`Base.metadata.create_all`). Don't use Alembic.
+
+**Command ids are random UUID4 strings**, not autoincrementing integers, so an id can never repeat after the
+backend database is rebuilt. The agent's `STATE_DIR` idempotency check is unchanged: a saved id can no longer
+collide with a new command.
+
+**Foreign keys are enforced.** SQLite ignores `REFERENCES` unless `PRAGMA foreign_keys=ON` is set per
+connection, so set it from an engine `connect` event. An orphan `rollout_step` or `command` must fail to insert.
 
 ## 8. Component specs
 
@@ -236,6 +243,7 @@ Create tables at startup (`Base.metadata.create_all`). Don't use Alembic.
 | `HEALTH_URL` | `http://127.0.0.1:{APP_PORT}/health` | |
 | `HEARTBEAT_SECONDS` / `COMMAND_POLL_SECONDS` | `15` / `3` | |
 | `HEALTH_RETRIES` / `HEALTH_INTERVAL_SECONDS` | `10` / `2` | |
+| `PULL_TIMEOUT_SECONDS` | `120` | Timeout for one `docker pull` |
 | `STATE_DIR` | `./state/<NODE_NAME>` locally, `/var/lib/fleetwatch` on EC2 | Stores the last executed command id and its result |
 
 **Heartbeat thread.** Every 15 s, `POST /api/heartbeat` with:
@@ -251,7 +259,7 @@ Create tables at startup (`Base.metadata.create_all`). Don't use Alembic.
 - The `agent_*` values come from `psutil.Process()`.
 
 **Command loop.**
-- Every 3 s, `GET /api/agents/{name}/command`. The response is `{"command": null}` or `{"command": {"id": 17, "action": "deploy", "tag": "v3"}}`.
+- Every 3 s, `GET /api/agents/{name}/command`. The response is `{"command": null}` or `{"command": {"id": "3f1c…-uuid", "action": "deploy", "tag": "v3"}}`.
 - **Idempotency:** if the command id equals the last executed id saved in `STATE_DIR`, don't run it again; re-post the saved result.
 - After running a command, `POST /api/agents/{name}/commands/{id}/result`, retrying up to 5 times with backoff.
 
@@ -259,7 +267,7 @@ Create tables at startup (`Base.metadata.create_all`). Don't use Alembic.
 
 1. Validate the tag against `^[A-Za-z0-9._-]{1,64}$`. If it's invalid, report `failed` and run nothing.
 2. Record `prev_tag`.
-3. Run `docker pull {APP_IMAGE}:{tag}` with a 300 s timeout. If it fails, report `failed` with `rolled_back=false` and leave the old container untouched.
+3. Run `docker pull {APP_IMAGE}:{tag}` with a `PULL_TIMEOUT_SECONDS` timeout. If it fails, report `failed` with `rolled_back=false` and leave the old container untouched.
 4. Run `docker rm -f {APP_CONTAINER}`, then `docker run -d --name {APP_CONTAINER} --restart unless-stopped -p 127.0.0.1:{APP_PORT}:8080 {APP_IMAGE}:{tag}`.
 5. Health check up to `HEALTH_RETRIES` times, `HEALTH_INTERVAL_SECONDS` apart. Healthy means HTTP 200.
 6. **If healthy:** report `succeeded` with `new_tag` and `deploy_seconds` (timed from step 3).
@@ -288,7 +296,7 @@ Create tables at startup (`Base.metadata.create_all`). Don't use Alembic.
 | `DISCORD_WEBHOOK_URL` | Optional; if empty, notifications are logged |
 | `DOWN_AFTER_SECONDS` | `45` (three missed 15 s heartbeats) |
 | `DISK_ALERT_PERCENT` | `90` (set it to `10` to demo the disk alert) |
-| `DEPLOY_TIMEOUT_SECONDS` | `180` |
+| `DEPLOY_TIMEOUT_SECONDS` | `300`. Above the agent's worst case: pull 120 + health 20 + rollback with health ~40 |
 | `TICK_SECONDS` | `2` |
 
 **Auth:**
@@ -344,6 +352,8 @@ Create tables at startup (`Base.metadata.create_all`). Don't use Alembic.
   - **`in_progress`:**
     - If its command has a result, mark the step `succeeded` or `failed` (copying in the rollback fields).
     - If there's no result after `DEPLOY_TIMEOUT_SECONDS`, mark it `timed_out`.
+    - A result that arrives after its step timed out is **still stored on the command**, but the step stays
+      `timed_out` and the rollout stays `failed`. The node's real version comes from its heartbeats.
 - **When a step ends `failed` or `timed_out`:** mark the rollout `failed`, mark the later steps `not_started`, and notify. **Never send commands to the remaining nodes.**
   - Example: `❌ ROLLOUT v3 FAILED on aws-1 (health check failed, rolled back to v2). 2 servers untouched.`
 - **When all steps succeeded or were skipped:** mark the rollout `succeeded` and notify, e.g. `✅ ROLLOUT v2 complete on 3 servers in 1m 42s`.
@@ -418,7 +428,9 @@ Time is injected through `config.clock()`.
 - **`test_rollouts.py`** (TestClient with 3 simulated agents):
   - `v2` succeeds on all 3
   - `v3` fails on the first node, so the rollout is `failed`, nodes 2 and 3 **never received a command**, and their steps are `not_started`
-  - a timeout gives `timed_out`
+  - a timeout gives `timed_out`, and a result arriving after that is stored on the command while the step and the rollout stay failed
+  - a command id from a rebuilt database does not collide with an id saved in an agent's `STATE_DIR`
+  - an orphan `rollout_step` or `command` insert fails
   - a rollout is rejected when a node is down or another rollout is running
   - a node already on the tag is `skipped`
   - an invalid tag is rejected
