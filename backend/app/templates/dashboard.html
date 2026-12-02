@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="5">
+<title>FleetWatch</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid #ddd; }
+  th { background: #f4f4f4; }
+  .badge { padding: 0.15rem 0.6rem; border-radius: 0.8rem; color: #fff; font-weight: 600; font-size: 0.85rem; }
+  .up { background: #2e7d32; }
+  .down { background: #c62828; }
+</style>
+</head>
+<body>
+<h1>FleetWatch</h1>
+<h2>Servers</h2>
+<table>
+  <tr>
+    <th>Name</th><th>Cloud</th><th>Status</th><th>CPU %</th><th>Memory %</th>
+    <th>Disk %</th><th>App version</th><th>App health</th><th>Last seen</th>
+  </tr>
+  {% for row in rows %}
+  {% set node = row.node %}
+  <tr>
+    <td>{{ node.name }}</td>
+    <td>{{ node.cloud }}</td>
+    <td><span class="badge {{ 'up' if row.is_up else 'down' }}">{{ 'UP' if row.is_up else 'DOWN' }}</span></td>
+    <td>{{ '%.1f' % node.cpu_percent }}</td>
+    <td>{{ '%.1f' % node.mem_percent }}</td>
+    <td>{{ '%.1f' % node.disk_percent }}</td>
+    <td>{{ node.app_tag if node.app_tag else '-' }}</td>
+    <td>{{ '-' if node.app_healthy is none else ('healthy' if node.app_healthy else 'unhealthy') }}</td>
+    <td>{{ row.last_seen }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="9">No servers have reported yet.</td></tr>
+  {% endfor %}
+</table>
+</body>
+</html>

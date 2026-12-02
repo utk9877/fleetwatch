@@ -1,0 +1,97 @@
+import logging
+import time
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import config
+from .auth import require_admin, require_agent
+from .db import Node, create_session_factory
+
+logger = logging.getLogger("fleetwatch")
+templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+
+class Heartbeat(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    cloud: str
+    hostname: str
+    os: str
+    cpu_percent: float
+    mem_percent: float
+    disk_percent: float
+    app_tag: str | None
+    app_healthy: bool | None
+    agent_cpu_percent: float
+    agent_rss_mb: float
+    agent_version: str
+    sent_at: datetime
+
+
+def configure_logging() -> None:
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s", "%Y-%m-%dT%H:%M:%SZ")
+    formatter.converter = time.gmtime
+    handler = logging.StreamHandler()
+    handler.setFormatter(formatter)
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
+
+
+def seconds_ago_text(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds} s ago"
+    if seconds < 3600:
+        return f"{seconds // 60} m ago"
+    return f"{seconds // 3600} h ago"
+
+
+def create_app(settings: config.Settings | None = None) -> FastAPI:
+    configure_logging()
+    settings = settings or config.load_settings()
+    sessions = create_session_factory(settings.database_path)
+    app = FastAPI(title="FleetWatch")
+    app.state.settings = settings
+
+    def get_session():
+        with sessions() as session:
+            yield session
+
+    @app.get("/healthz")
+    def healthz() -> dict:
+        return {"status": "ok"}
+
+    @app.post("/api/heartbeat", dependencies=[Depends(require_agent)])
+    def heartbeat(beat: Heartbeat, session: Session = Depends(get_session)) -> dict:
+        now = config.clock()
+        node = session.get(Node, beat.name)
+        if node is None:
+            node = Node(name=beat.name, first_seen=now)
+            session.add(node)
+        for field, value in beat.model_dump(exclude={"agent_version", "sent_at"}).items():
+            setattr(node, field, value)
+        node.last_seen = now
+        session.commit()
+        logger.info("heartbeat from %s cpu=%.1f%% mem=%.1f%%", node.name, node.cpu_percent, node.mem_percent)
+        return {"status": "ok"}
+
+    @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
+    def dashboard(request: Request, session: Session = Depends(get_session)):
+        now = config.clock()
+        nodes = session.scalars(select(Node).order_by(Node.name)).all()
+        rows = [
+            {
+                "node": node,
+                "is_up": node.is_up(now, settings.down_after_seconds),
+                "last_seen": seconds_ago_text((now - node.last_seen).total_seconds()),
+            }
+            for node in nodes
+        ]
+        return templates.TemplateResponse(request, "dashboard.html", {"rows": rows})
+
+    return app
