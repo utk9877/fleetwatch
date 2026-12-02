@@ -517,10 +517,10 @@ def test_command_id_from_a_rebuilt_database_is_not_mistaken_for_a_saved_one(tmp_
     assert deployed == ["v2", "v2"]
 
 
-def test_deploy_timeout_defaults_to_300_seconds(monkeypatch):
+def test_deploy_timeout_defaults_to_300_seconds(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_TOKEN", "token")
     monkeypatch.setenv("ADMIN_PASSWORD", "pw")
     monkeypatch.delenv("DEPLOY_TIMEOUT_SECONDS", raising=False)
 
     assert config.load_settings().deploy_timeout_seconds == 300
-    assert make_settings("unused").deploy_timeout_seconds == 300
+    assert make_settings(tmp_path).deploy_timeout_seconds == 300

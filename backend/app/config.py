@@ -24,7 +24,7 @@ class Settings:
     discord_webhook_url: str
     disk_alert_percent: float
     tick_seconds: float
-    deploy_timeout_seconds: int = 180
+    deploy_timeout_seconds: int = 300
 
 
 def load_settings() -> Settings:
@@ -37,5 +37,5 @@ def load_settings() -> Settings:
         discord_webhook_url=os.environ.get("DISCORD_WEBHOOK_URL", ""),
         disk_alert_percent=float(os.environ.get("DISK_ALERT_PERCENT", "90")),
         tick_seconds=float(os.environ.get("TICK_SECONDS", "2")),
-        deploy_timeout_seconds=int(os.environ.get("DEPLOY_TIMEOUT_SECONDS", "180")),
+        deploy_timeout_seconds=int(os.environ.get("DEPLOY_TIMEOUT_SECONDS", "300")),
     )

@@ -4,7 +4,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 TAG_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-PULL_TIMEOUT_SECONDS = 300
 DOCKER_TIMEOUT_SECONDS = 60
 LOG_LINES = 20
 
@@ -18,6 +17,7 @@ class AppTarget:
     port: str
     health_retries: int
     health_interval_seconds: float
+    pull_timeout_seconds: float
 
 
 def parse_image_tag(image: str) -> str | None:
@@ -82,7 +82,7 @@ def deploy(
         return outcome("failed", error=f"invalid tag {tag!r}")
     prev_tag = current_tag(target, run)
     started = time.monotonic()
-    code, _, stderr = run(["docker", "pull", f"{target.image}:{tag}"], PULL_TIMEOUT_SECONDS)
+    code, _, stderr = run(["docker", "pull", f"{target.image}:{tag}"], target.pull_timeout_seconds)
     if code != 0:
         return outcome("failed", error=f"docker pull failed: {stderr.strip()}")
     error = start_and_check(target, tag, run, check_health, sleep)

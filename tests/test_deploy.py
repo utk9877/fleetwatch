@@ -2,7 +2,7 @@ import pytest
 
 from agent.deploy import AppTarget, deploy
 
-TARGET = AppTarget(image="reg/demo", container="app", port="8081", health_retries=3, health_interval_seconds=2.0)
+TARGET = AppTarget(image="reg/demo", container="app", port="8081", health_retries=3, health_interval_seconds=2.0, pull_timeout_seconds=120.0)
 
 
 class FakeDocker:
@@ -172,11 +172,11 @@ def test_same_command_id_with_a_different_tag_is_not_treated_as_a_replay(tmp_pat
     config = make_agent_config(tmp_path)
     stop = threading.Event()
 
-    agent_module.handle_command(config, {"id": 1, "action": "deploy", "tag": "v2"}, stop)
-    agent_module.handle_command(config, {"id": 1, "action": "deploy", "tag": "v3"}, stop)
+    agent_module.handle_command(config, {"id": "cmd-1", "action": "deploy", "tag": "v2"}, stop)
+    agent_module.handle_command(config, {"id": "cmd-1", "action": "deploy", "tag": "v3"}, stop)
 
     assert deployed == ["v2", "v3"]
-    assert posted == [(1, "v2"), (1, "v3")]
+    assert posted == [("cmd-1", "v2"), ("cmd-1", "v3")]
 
 
 AGENT_ENV = {"APP_IMAGE": "reg/demo", "FLEETWATCH_URL": "http://backend", "AGENT_TOKEN": "t"}

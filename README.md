@@ -57,4 +57,4 @@ Run it on a Mac with `scripts/run_local.sh`, then open http://localhost:8000. Th
 - `e2e_local.py` verifies the images by running `docker pull` on `v1`, `v2` and `v3`, and stops with a message to run `scripts/build_demo_images.sh` if any pull fails. It reads the app image and ports from `local/node-N.env`.
 - On exit `run_local.sh` removes only the three containers named by `APP_CONTAINER` in the node env files, and only if they exist.
 - The Dashboard shows the steps of the newest rollout (labelled Current while it runs, Latest afterwards), so a finished failed rollout stays visible.
-- `DEPLOY_TIMEOUT_SECONDS` defaults to 180 in `Settings` itself, so earlier tests that build `Settings` by hand keep working.
+- `DEPLOY_TIMEOUT_SECONDS` defaults to 300 in `Settings` itself, so earlier tests that build `Settings` by hand keep working.

@@ -64,6 +64,7 @@ def load_config() -> Config:
         port=app_port,
         health_retries=int(os.environ.get("HEALTH_RETRIES", "10")),
         health_interval_seconds=float(os.environ.get("HEALTH_INTERVAL_SECONDS", "2")),
+        pull_timeout_seconds=float(os.environ.get("PULL_TIMEOUT_SECONDS", "120")),
     )
     return Config(
         url=required("FLEETWATCH_URL").rstrip("/"),
@@ -169,7 +170,7 @@ def load_last_command(config: Config) -> dict | None:
         return None
 
 
-def save_last_command(config: Config, command_id: int, tag: str, result: dict) -> None:
+def save_last_command(config: Config, command_id: str, tag: str, result: dict) -> None:
     path = last_command_file(config)
     path.parent.mkdir(parents=True, exist_ok=True)
     pending = path.with_suffix(".tmp")
@@ -177,7 +178,7 @@ def save_last_command(config: Config, command_id: int, tag: str, result: dict) -
     os.replace(pending, path)
 
 
-def post_result(config: Config, command_id: int, result: dict, stop: threading.Event) -> None:
+def post_result(config: Config, command_id: str, result: dict, stop: threading.Event) -> None:
     for attempt in range(1, RESULT_ATTEMPTS + 1):
         try:
             response = requests.post(
@@ -187,10 +188,10 @@ def post_result(config: Config, command_id: int, result: dict, stop: threading.E
                 timeout=5,
             )
             response.raise_for_status()
-            logger.info("posted result of command %d: %s", command_id, response.json()["status"])
+            logger.info("posted result of command %s: %s", command_id, response.json()["status"])
             return
         except requests.RequestException as error:
-            logger.error("posting result of command %d failed (attempt %d of %d): %s", command_id, attempt, RESULT_ATTEMPTS, error)
+            logger.error("posting result of command %s failed (attempt %d of %d): %s", command_id, attempt, RESULT_ATTEMPTS, error)
             if attempt == RESULT_ATTEMPTS:
                 raise
             stop.wait(2 ** (attempt - 1))
@@ -199,13 +200,13 @@ def post_result(config: Config, command_id: int, result: dict, stop: threading.E
 def handle_command(config: Config, command: dict, stop: threading.Event) -> None:
     last = load_last_command(config)
     if last is not None and last["id"] == command["id"] and last.get("tag") == command["tag"]:
-        logger.info("command %d was already executed, re-posting its result", command["id"])
+        logger.info("command %s was already executed, re-posting its result", command["id"])
         result = last["result"]
     else:
-        logger.info("running command %d: deploy %s", command["id"], command["tag"])
+        logger.info("running command %s: deploy %s", command["id"], command["tag"])
         result = deploy.deploy(command["tag"], config.app, run_command, lambda: app_healthy(config.health_url), time.sleep)
         save_last_command(config, command["id"], command["tag"], result)
-        logger.info("command %d finished: %s", command["id"], result["status"])
+        logger.info("command %s finished: %s", command["id"], result["status"])
     post_result(config, command["id"], result, stop)
 
 

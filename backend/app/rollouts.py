@@ -54,7 +54,7 @@ def next_command(session: Session, node_name: str, now: datetime) -> Command | N
     command = session.scalars(
         select(Command)
         .where(Command.node_name == node_name, Command.status.in_([CommandStatus.queued, CommandStatus.sent]))
-        .order_by(Command.id)
+        .order_by(Command.created_at)
     ).first()
     if command is not None and command.status == CommandStatus.queued:
         command.status = CommandStatus.sent
@@ -64,11 +64,12 @@ def next_command(session: Session, node_name: str, now: datetime) -> Command | N
 
 
 def store_result(session: Session, command: Command, result: dict, now: datetime) -> bool:
-    if command.status == CommandStatus.done:
+    if command.result_json is not None:
         return False
     command.result_json = json.dumps(result)
-    command.status = CommandStatus.done
-    command.completed_at = now
+    if command.status != CommandStatus.done:
+        command.status = CommandStatus.done
+        command.completed_at = now
     session.commit()
     return True
 

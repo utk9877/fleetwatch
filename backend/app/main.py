@@ -136,13 +136,13 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
 
     @app.post("/api/agents/{name}/commands/{command_id}/result", dependencies=[Depends(require_agent)])
     def command_result(
-        name: str, command_id: int, result: DeployResult, session: Session = Depends(get_session)
+        name: str, command_id: str, result: DeployResult, session: Session = Depends(get_session)
     ) -> dict:
         command = session.get(Command, command_id)
         if command is None or command.node_name != name:
             raise HTTPException(404, "no such command for this node")
         stored = rollouts.store_result(session, command, result.model_dump(), config.clock())
-        logger.info("result for command %d from %s: %s", command_id, name, result.status)
+        logger.info("result for command %s from %s: %s", command_id, name, result.status)
         return {"status": "stored" if stored else "ignored"}
 
     @app.get("/rollouts/new", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
