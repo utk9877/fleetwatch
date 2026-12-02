@@ -156,6 +156,8 @@ def run_command(command: list[str], timeout: float) -> tuple[int, str, str]:
         result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return 124, "", f"timed out after {timeout:.0f} s"
+    except FileNotFoundError:
+        return 127, "", f"{command[0]}: command not found"
     return result.returncode, result.stdout, result.stderr
 
 
@@ -237,8 +239,11 @@ def run_agent(config: Config, stop: threading.Event, command_loop_fn=None, heart
     heartbeat_fn = heartbeat_fn or heartbeat_loop
     thread = threading.Thread(target=heartbeat_fn, args=(config, stop))
     thread.start()
-    command_loop_fn(config, stop)
-    thread.join()
+    try:
+        command_loop_fn(config, stop)
+    finally:
+        stop.set()
+        thread.join()
 
 
 def main() -> None:

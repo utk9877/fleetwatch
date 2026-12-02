@@ -64,7 +64,7 @@ def next_command(session: Session, node_name: str, now: datetime) -> Command | N
 
 
 def store_result(session: Session, command: Command, result: dict, now: datetime) -> bool:
-    if command.result_json is not None:
+    if command.status == CommandStatus.queued or command.result_json is not None:
         return False
     command.result_json = json.dumps(result)
     if command.status != CommandStatus.done:

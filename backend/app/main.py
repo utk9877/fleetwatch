@@ -99,7 +99,7 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
         yield
         task.cancel()
 
-    app = FastAPI(title="FleetWatch", lifespan=lifespan)
+    app = FastAPI(title="FleetWatch", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
 
     def get_session():
