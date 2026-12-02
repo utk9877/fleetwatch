@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import alerts, config, rollouts
+from . import alerts, config, rollouts, stats
 from .auth import require_admin, require_agent
 from .db import Alert, Command, Node, create_session_factory
 from .notify import notify
@@ -203,5 +203,9 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
             ],
             "rollouts": rollouts.recent_rollouts(session),
         }
+
+    @app.get("/api/stats", dependencies=[Depends(require_admin)])
+    def stats_route(session: Session = Depends(get_session)) -> dict:
+        return stats.collect(session)
 
     return app
