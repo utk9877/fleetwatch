@@ -15,7 +15,8 @@ def format_duration(seconds: float) -> str:
 
 
 def alert_duration(alert) -> str:
-    return format_duration((alert.cleared_at - alert.raised_at).total_seconds())
+    began = alert.last_seen_at_raise or alert.raised_at
+    return format_duration((alert.cleared_at - began).total_seconds())
 
 
 def find_active(session: Session, node_name: str, type: AlertType) -> Alert | None:

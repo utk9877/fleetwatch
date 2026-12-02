@@ -169,11 +169,11 @@ def load_last_command(config: Config) -> dict | None:
         return None
 
 
-def save_last_command(config: Config, command_id: int, result: dict) -> None:
+def save_last_command(config: Config, command_id: int, tag: str, result: dict) -> None:
     path = last_command_file(config)
     path.parent.mkdir(parents=True, exist_ok=True)
     pending = path.with_suffix(".tmp")
-    pending.write_text(json.dumps({"id": command_id, "result": result}))
+    pending.write_text(json.dumps({"id": command_id, "tag": tag, "result": result}))
     os.replace(pending, path)
 
 
@@ -198,13 +198,13 @@ def post_result(config: Config, command_id: int, result: dict, stop: threading.E
 
 def handle_command(config: Config, command: dict, stop: threading.Event) -> None:
     last = load_last_command(config)
-    if last is not None and last["id"] == command["id"]:
+    if last is not None and last["id"] == command["id"] and last.get("tag") == command["tag"]:
         logger.info("command %d was already executed, re-posting its result", command["id"])
         result = last["result"]
     else:
         logger.info("running command %d: deploy %s", command["id"], command["tag"])
         result = deploy.deploy(command["tag"], config.app, run_command, lambda: app_healthy(config.health_url), time.sleep)
-        save_last_command(config, command["id"], result)
+        save_last_command(config, command["id"], command["tag"], result)
         logger.info("command %d finished: %s", command["id"], result["status"])
     post_result(config, command["id"], result, stop)
 

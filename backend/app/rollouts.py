@@ -94,6 +94,9 @@ def finish_step(session: Session, settings: Settings, step: RolloutStep, now: da
     if command.status == CommandStatus.done and command.result_json is not None:
         result = json.loads(command.result_json)
         step.status = StepStatus(result["status"])
+        if step.status == StepStatus.succeeded and result["new_tag"] != command.tag:
+            step.status = StepStatus.failed
+            result = {**result, "error": f"agent reported tag {result['new_tag']!r}, not {command.tag!r}"}
         step.finished_at = command.completed_at
         step.deploy_seconds = result["deploy_seconds"]
         step.rolled_back = result["rolled_back"]

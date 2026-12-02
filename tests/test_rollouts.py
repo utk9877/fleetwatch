@@ -145,7 +145,7 @@ def test_rollout_to_v3_halts_at_the_canary_and_never_commands_the_others(fleet):
 
 def test_failure_on_a_later_server_leaves_only_the_remaining_servers_untouched(fleet):
     fleet.start("v3")
-    outcomes = {"local-1": SUCCEEDED, "local-2": FAILED_AND_ROLLED_BACK}
+    outcomes = {"local-1": {**SUCCEEDED, "new_tag": "v3"}, "local-2": FAILED_AND_ROLLED_BACK}
 
     received = fleet.run_agents(outcomes)
 
@@ -397,12 +397,11 @@ def test_database_rejects_a_second_command_for_one_rollout_step(tmp_path):
     fleet.tick()
     with fleet.sessions() as session:
         step_id = session.scalars(select(RolloutStep.id).order_by(RolloutStep.position)).first()
-        session.execute(
-            text(
-                "insert into commands (node_name, action, tag, rollout_step_id, status, created_at) "
-                "values ('local-1', 'deploy', 'v2', :step, 'queued', '2026-12-03 10:00:00')"
-            ),
-            {"step": step_id},
-        )
         with pytest.raises(IntegrityError):
-            session.commit()
+            session.execute(
+                text(
+                    "insert into commands (node_name, action, tag, rollout_step_id, status, created_at) "
+                    "values ('local-1', 'deploy', 'v2', :step, 'queued', '2026-12-03 10:00:00')"
+                ),
+                {"step": step_id},
+            )

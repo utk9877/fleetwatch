@@ -135,6 +135,7 @@ class RolloutStep(Base):
 
 class Command(Base):
     __tablename__ = "commands"
+    __table_args__ = (Index("ix_commands_step", "rollout_step_id", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     node_name: Mapped[str]
