@@ -1,0 +1,17 @@
+[Unit]
+Description=FleetWatch backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=fleetwatch
+WorkingDirectory=/opt/fleetwatch/backend
+EnvironmentFile=/etc/fleetwatch/backend.env
+Environment=DATABASE_PATH=/var/lib/fleetwatch/fleetwatch.db
+ExecStart=/opt/fleetwatch/backend/.venv/bin/uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
