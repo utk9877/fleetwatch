@@ -524,3 +524,22 @@ def test_deploy_timeout_defaults_to_300_seconds(tmp_path, monkeypatch):
 
     assert config.load_settings().deploy_timeout_seconds == 300
     assert make_settings(tmp_path).deploy_timeout_seconds == 300
+
+
+def test_result_for_a_command_the_agent_never_received_is_not_accepted(fleet):
+    fleet.start("v2")
+    fleet.tick()
+    [command] = fleet.command_rows()
+    assert command.status.value == "queued"
+
+    response = fleet.report("local-1", command.id, {**SUCCEEDED, "new_tag": "v2"})
+
+    assert response.json() == {"status": "ignored"}
+    fleet.tick()
+    assert step_statuses(fleet.latest())[0] == "in_progress"
+    assert fleet.command_rows()[0].result_json is None
+
+
+def test_the_api_schema_and_docs_pages_are_not_served(fleet):
+    assert fleet.client.get("/openapi.json").status_code == 404
+    assert fleet.client.get("/docs").status_code == 404

@@ -207,3 +207,33 @@ def test_docker_pull_gets_the_configured_pull_timeout(monkeypatch):
     deploy("v2", app, docker.run, docker.check_health, Sleeper())
 
     assert docker.timeouts["pull"] == 45
+
+
+def test_run_command_reports_a_missing_binary_instead_of_raising():
+    from agent.agent import run_command
+
+    code, _, stderr = run_command(["fleetwatch-no-such-binary"], 5)
+
+    assert code == 127
+    assert "fleetwatch-no-such-binary" in stderr
+
+
+def test_a_dead_command_loop_stops_the_agent_so_systemd_can_restart_it(tmp_path):
+    import threading
+
+    from agent import agent as agent_module
+
+    config = make_agent_config(tmp_path)
+    stop = threading.Event()
+
+    def heartbeat_that_waits(_config, stop_event):
+        stop_event.wait(5)
+
+    def command_loop_that_dies(_config, _stop_event):
+        raise FileNotFoundError("docker")
+
+    with pytest.raises(FileNotFoundError):
+        agent_module.run_agent(config, stop, command_loop_that_dies, heartbeat_that_waits)
+
+    assert stop.is_set(), "a dead command loop must stop the heartbeat thread so the process can exit"
+    stop.set()

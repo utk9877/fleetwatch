@@ -232,6 +232,15 @@ def command_loop(config: Config, stop: threading.Event) -> None:
             return
 
 
+def run_agent(config: Config, stop: threading.Event, command_loop_fn=None, heartbeat_fn=None) -> None:
+    command_loop_fn = command_loop_fn or command_loop
+    heartbeat_fn = heartbeat_fn or heartbeat_loop
+    thread = threading.Thread(target=heartbeat_fn, args=(config, stop))
+    thread.start()
+    command_loop_fn(config, stop)
+    thread.join()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="FleetWatch agent")
     parser.add_argument("--env-file")
@@ -246,10 +255,7 @@ def main() -> None:
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    thread = threading.Thread(target=heartbeat_loop, args=(config, stop))
-    thread.start()
-    command_loop(config, stop)
-    thread.join()
+    run_agent(config, stop)
 
 
 if __name__ == "__main__":
