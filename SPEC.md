@@ -10,7 +10,9 @@ You are building **FleetWatch** from scratch in this repository.
 - Follow this spec exactly. Don't add features that aren't listed here.
 - Don't stop to ask questions unless you are truly blocked. When something is unspecified, pick the simplest option that works and record it in the README under **"Decisions"**.
 - Build in the milestone order in section 9. Each milestone ends with the quality gate in section 2.3.
-- Keep it small: at most **1,400 lines of Python in total, not counting tests**, `stats.py` included. Use plain functions and no clever abstractions. Don't compress code to stay under the cap; remove duplication if you need room. Report the final count at M5.
+- Keep it small: at most **1,400 lines of Python in total, not counting tests**, `stats.py` included.
+  Counted as raw lines of every `.py` file outside `tests/`, blank lines included. `scripts/e2e_local.py`
+  is a test harness by function, so it does not count; it is reported separately. Use plain functions and no clever abstractions. Don't compress code to stay under the cap; remove duplication if you need room. Report the final count at M5.
 - Everything must cost **$0** to build and run (section 4).
 - **Machines involved:**
   - **Development:** a **Mac** (macOS, Apple Silicon or Intel) with Docker Desktop. There is no Linux or Windows dev machine.
