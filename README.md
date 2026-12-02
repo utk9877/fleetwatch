@@ -52,14 +52,53 @@ Run it on a Mac with `scripts/run_local.sh`, then open http://localhost:8000. Th
 - The agent saves `last_command.json` (`{"id": N, "result": {...}}`) in `STATE_DIR` before it posts the result, writing a temporary file and renaming it. A failed post after 5 attempts is logged, and the next poll re-posts the saved result without running Docker again. Command ids come from the backend database, so deleting the database while keeping `STATE_DIR` would make an agent treat a new command with a reused id as already executed.
 - Result posting waits 1, 2, 4 and 8 seconds between its 5 attempts.
 - A deploy runs inside the agent's command loop, so the agent finishes the deploy before it polls again, and a SIGTERM during a deploy waits for it to end. Heartbeats continue on their own thread.
-- `STATE_DIR` defaults to `./state/<NODE_NAME>` unless `CLOUD=aws`, when it is `/var/lib/fleetwatch`. The local examples set it explicitly.
+- `STATE_DIR` defaults to `./state/<NODE_NAME>` unless `CLOUD=aws`, when it is `/var/lib/fleetwatch-agent`. The local examples set it explicitly.
 - `local/node-N.env.example` has `APP_IMAGE=docker.io/your-dockerhub-user/fleetwatch-demo` as a placeholder that fails the pull with a clear message until it is edited. `run_local.sh` does not start any demo container, so the first rollout creates them. `e2e_local.py` therefore begins with a rollout to `v1` so every node starts from a known version, then rolls out `v2` and `v3`.
 - `e2e_local.py` verifies the images by running `docker pull` on `v1`, `v2` and `v3`, and stops with a message to run `scripts/build_demo_images.sh` if any pull fails. It reads the app image and ports from `local/node-N.env`.
 - On exit `run_local.sh` removes only the three containers named by `APP_CONTAINER` in the node env files, and only if they exist.
 - The Dashboard shows the steps of the newest rollout (labelled Current while it runs, Latest afterwards), so a finished failed rollout stays visible.
 - `DEPLOY_TIMEOUT_SECONDS` defaults to 300 in `Settings` itself, so earlier tests that build `Settings` by hand keep working.
 - The installers copy code from the checkout they run from, so the repo must be on the server (clone or `scp`). The agent is installed as the package `/opt/fleetwatch/agent` and started with `python -m agent.agent` from `WorkingDirectory=/opt/fleetwatch`, because `agent.py` uses a relative import.
-- The backend unit runs with `DynamicUser=yes` and `StateDirectory=fleetwatch`, so the SQLite file `/var/lib/fleetwatch/fleetwatch.db` is not owned by root. The agent unit runs as root as SPEC.md 8.5 says. Both units use `/var/lib/fleetwatch`, so they must not share a host: with `DynamicUser` systemd stores the backend's directory under `/var/lib/private`.
+- The backend unit runs with `DynamicUser=yes` and `StateDirectory=fleetwatch-backend`, so the SQLite file `/var/lib/fleetwatch-backend/fleetwatch.db` is not owned by root. The agent unit runs as root as SPEC.md 8.5 says, with `StateDirectory=fleetwatch-agent`. Each service owns its own state directory, so the backend and an agent can share one host: a single free tier instance can run the whole demo. An earlier version gave both `StateDirectory=fleetwatch`, which collided because `DynamicUser` stores the backend's copy under `/var/lib/private`.
 - Installers keep existing secrets: a value already in `/etc/fleetwatch/backend.env` is reused unless the matching flag is passed, and only a missing one is generated with `openssl rand -hex 16`. The env file is written to a mode 600 temp file and renamed, so it is never world readable. Flags are visible in `ps` while the installer runs.
 - The backend installer restarts the service on every run so a changed env file or code takes effect. It also installs `openssl` and `curl`, which it uses. If the public IP cannot be found it prints `<server-ip>` and says so on stderr.
-- The agent installer writes only the settings it was given plus `APP_CONTAINER=fleetwatch-app`, `APP_PORT=8080` and `STATE_DIR=/var/lib/fleetwatch`; `deploy/agent.env.example` lists every variable the agent reads.
+- The agent installer writes only the settings it was given plus `APP_CONTAINER=fleetwatch-app`, `APP_PORT=8080` and `STATE_DIR=/var/lib/fleetwatch-agent`; `deploy/agent.env.example` lists every variable the agent reads.
+
+## First run on EC2: verify
+
+Three steps of the installers cannot be exercised off EC2, so check them by hand the first time.
+Each command below must print what the comment after it describes.
+
+**1. The swapfile is real swap.** Proven only with a stub so far, because a container shares the host's swap.
+
+```bash
+swapon --show                  # one row: NAME /swapfile, SIZE 1G
+free -h | awk '/Swap/ {print}' # Swap total 1.0Gi, not 0B
+grep /swapfile /etc/fstab      # exactly one line, so a second install added nothing
+```
+
+**2. The agent's first app container actually starts.** Nested overlayfs blocked this in the test container.
+
+```bash
+docker ps --filter name=fleetwatch-app --format '{{.Names}} {{.Image}} {{.Status}}'
+curl -s localhost:8080/health  # {"status":"ok","tag":"v1"}
+```
+
+If the container is missing, read `journalctl -u fleetwatch-agent -n 50`: the installer exits non-zero
+on a failed `docker run` rather than continuing, so a silent absence means the install did not finish.
+
+**3. IMDSv2 returns the public IP.** Off EC2 the token request times out and the installer falls back to
+`ifconfig.me`, so the token path itself is unproven.
+
+```bash
+TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token \
+  -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
+curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
+  http://169.254.169.254/latest/meta-data/public-ipv4   # the instance's public IPv4
+```
+
+That address must match the dashboard URL `install_backend.sh` printed. If the installer printed
+`<server-ip>`, both IMDSv2 and `ifconfig.me` failed, and the security group or egress is the first
+thing to check.
+
+Then confirm the pair works end to end: open the dashboard, see the node listed UP, and start a rollout.

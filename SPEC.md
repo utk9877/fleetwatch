@@ -246,7 +246,7 @@ connection, so set it from an engine `connect` event. An orphan `rollout_step` o
 | `HEARTBEAT_SECONDS` / `COMMAND_POLL_SECONDS` | `15` / `3` | |
 | `HEALTH_RETRIES` / `HEALTH_INTERVAL_SECONDS` | `10` / `2` | |
 | `PULL_TIMEOUT_SECONDS` | `120` | Timeout for one `docker pull` |
-| `STATE_DIR` | `./state/<NODE_NAME>` locally, `/var/lib/fleetwatch` on EC2 | Stores the last executed command id and its result |
+| `STATE_DIR` | `./state/<NODE_NAME>` locally, `/var/lib/fleetwatch-agent` on EC2 | Stores the last executed command id and its result |
 
 **Heartbeat thread.** Every 15 s, `POST /api/heartbeat` with:
 
@@ -395,16 +395,18 @@ connection, so set it from an engine `connect` event. An orphan `rollout_step` o
 ### 8.5 EC2 install scripts (Ubuntu 24.04 only)
 
 Both scripts are **idempotent** (safe to run twice), must be run with `sudo`, and take flags rather than prompts.
+Each service owns a **separate state directory**, so the backend and an agent can be installed on one host.
 
 **`scripts/install_backend.sh [--discord-webhook URL] [--agent-token T] [--admin-password P]`**
 1. Add a 1 GB swapfile if there's no swap.
-2. Install `python3-venv`.
+2. Install `python3-venv`, `openssl` and `curl`.
 3. Put the code in `/opt/fleetwatch/backend` with a venv.
 4. Write `/etc/fleetwatch/backend.env` (mode 600). Generate the secrets with `openssl rand -hex 16` if they aren't given.
 5. Install and start `fleetwatch-backend.service`:
    - uvicorn on `0.0.0.0:8000`
    - `Restart=always`
-   - the DB at `/var/lib/fleetwatch/fleetwatch.db`
+   - `DynamicUser=yes` with `StateDirectory=fleetwatch-backend`, so the DB is not root owned
+   - the DB at `/var/lib/fleetwatch-backend/fleetwatch.db`
 6. **Print** the dashboard URL (using the EC2 public IP from IMDSv2, falling back to `curl -s ifconfig.me`), the admin login and the `AGENT_TOKEN`.
 
 **`scripts/install_agent.sh --url URL --token T --name NAME --image docker.io/<user>/fleetwatch-demo [--initial-tag v1]`**
@@ -415,7 +417,7 @@ Both scripts are **idempotent** (safe to run twice), must be run with `sudo`, an
 5. Install and start `fleetwatch-agent.service`:
    - runs as root
    - `Restart=always`, `RestartSec=5`
-   - `StateDirectory=fleetwatch`
+   - `StateDirectory=fleetwatch-agent`, so `STATE_DIR=/var/lib/fleetwatch-agent`
 6. Print the `journalctl` command for watching logs.
 
 ### 8.6 Tests (fast, no Docker, no network, no real sleeping)
