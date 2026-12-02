@@ -72,7 +72,7 @@ write_env_file() {
     echo "APP_IMAGE=$image"
     echo "APP_CONTAINER=$APP_CONTAINER"
     echo "APP_PORT=$APP_PORT"
-    echo "STATE_DIR=/var/lib/fleetwatch"
+    echo "STATE_DIR=/var/lib/fleetwatch-agent"
   } > "$tmp"
   mv "$tmp" "$ENV_FILE"
 }

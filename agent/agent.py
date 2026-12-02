@@ -57,7 +57,7 @@ def load_config() -> Config:
     node_name = os.environ.get("NODE_NAME") or socket.gethostname()
     cloud = os.environ.get("CLOUD", "local")
     app_port = os.environ.get("APP_PORT", "8080")
-    default_state_dir = "/var/lib/fleetwatch" if cloud == "aws" else f"./state/{node_name}"
+    default_state_dir = "/var/lib/fleetwatch-agent" if cloud == "aws" else f"./state/{node_name}"
     app = deploy.AppTarget(
         image=required("APP_IMAGE"),
         container=os.environ.get("APP_CONTAINER", "fleetwatch-app"),

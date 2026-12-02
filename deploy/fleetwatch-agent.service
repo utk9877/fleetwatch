@@ -6,7 +6,7 @@ Requires=docker.service
 
 [Service]
 User=root
-StateDirectory=fleetwatch
+StateDirectory=fleetwatch-agent
 WorkingDirectory=/opt/fleetwatch
 EnvironmentFile=/etc/fleetwatch/agent.env
 ExecStart=/opt/fleetwatch/agent/.venv/bin/python -m agent.agent
