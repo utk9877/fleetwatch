@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -14,6 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BASE_URL = "http://localhost:8000"
 RUN_LOCAL = str(ROOT / "scripts" / "run_local.sh")
+NODE_NAMES = ["local-1", "local-2", "local-3"]
+ROLLOUT_TIMEOUT_SECONDS = 240
 logger = logging.getLogger("e2e")
 results: list[bool] = []
 
@@ -94,16 +97,158 @@ def check_m2(auth: str, down_after: int) -> None:
     record("m2 DOWN alert cleared after restarting local-2", bool(cleared), f"{time.monotonic() - started:.1f}s after start")
 
 
+def read_node_env(name: str) -> dict[str, str]:
+    path = ROOT / "local" / f"node-{name.removeprefix('local-')}.env"
+    if not path.exists():
+        path = path.with_suffix(".env.example")
+    return read_env_file(path)
+
+
+def docker_inspect(container: str, template: str) -> str:
+    result = subprocess.run(["docker", "inspect", "--format", template, container], capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def container_tag(name: str) -> str:
+    image = docker_inspect(read_node_env(name)["APP_CONTAINER"], "{{.Config.Image}}")
+    return image.rpartition(":")[2]
+
+
+def container_identity(name: str) -> str:
+    return docker_inspect(read_node_env(name)["APP_CONTAINER"], "{{.Id}} {{.State.StartedAt}}")
+
+
+def health_status(name: str) -> int:
+    url = f"http://127.0.0.1:{read_node_env(name)['APP_PORT']}/health"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        return error.code
+    except urllib.error.URLError:
+        return 0
+
+
+def pull_failures(image: str, tags: list[str]) -> list[str]:
+    failed = []
+    for tag in tags:
+        pulled = subprocess.run(["docker", "pull", "--quiet", f"{image}:{tag}"], capture_output=True, text=True)
+        if pulled.returncode != 0:
+            failed.append(f"{tag} ({pulled.stderr.strip()})")
+    return failed
+
+
+def post_rollout(auth: str, tag: str) -> tuple[int | None, str]:
+    request = urllib.request.Request(
+        BASE_URL + "/rollouts",
+        data=urllib.parse.urlencode({"tag": tag}).encode(),
+        headers={"Authorization": f"Basic {auth}"},
+    )
+    try:
+        urllib.request.urlopen(request, timeout=10).close()
+    except urllib.error.HTTPError as error:
+        return None, f"HTTP {error.code}: {error.read().decode()[:300]}"
+    return get_json("/api/state", auth)["rollouts"][0]["id"], "started"
+
+
+def find_rollout(auth: str, rollout_id: int) -> dict:
+    return next(rollout for rollout in get_json("/api/state", auth)["rollouts"] if rollout["id"] == rollout_id)
+
+
+def run_rollout(auth: str, tag: str) -> tuple[dict | None, float]:
+    started = time.monotonic()
+    rollout_id, detail = post_rollout(auth, tag)
+    if rollout_id is None:
+        record(f"m3 rollout to {tag} accepted", False, detail)
+        return None, 0.0
+    finished, took = poll_until(
+        lambda: find_rollout(auth, rollout_id)["status"] != "running" and find_rollout(auth, rollout_id),
+        ROLLOUT_TIMEOUT_SECONDS,
+    )
+    if finished is None:
+        record(f"m3 rollout to {tag} finished", False, f"still running after {took:.0f}s")
+        return None, took
+    return finished, time.monotonic() - started
+
+
+def clock_times(rollout: dict) -> str:
+    return ", ".join(
+        f"{step['node_name']} {step['started_at'][11:23]} to {(step['finished_at'] or '-')[11:23]}" for step in rollout["steps"]
+    )
+
+
+def check_rolled_out_to_v2(auth: str) -> None:
+    rollout, took = run_rollout(auth, "v2")
+    if rollout is None:
+        return
+    steps = rollout["steps"]
+    record("m3 rollout to v2 succeeded", rollout["status"] == "succeeded", f"{took:.1f}s: {rollout['message']}")
+    in_order = (
+        [step["node_name"] for step in steps] == NODE_NAMES
+        and all(step["status"] == "succeeded" for step in steps)
+        and all(a["finished_at"] <= b["started_at"] for a, b in zip(steps, steps[1:]))
+    )
+    deploy_times = ", ".join(f"{step['node_name']} {step['deploy_seconds']}s" for step in steps)
+    record("m3 v2 upgraded one server at a time in name order", in_order, f"{clock_times(rollout)} (deploy {deploy_times})")
+    tags = {name: container_tag(name) for name in NODE_NAMES}
+    record("m3 all 3 containers run v2", set(tags.values()) == {"v2"}, str(tags))
+
+
+def check_failed_rollout_to_v3(auth: str) -> None:
+    untouched_before = {name: container_identity(name) for name in NODE_NAMES[1:]}
+    rollout, took = run_rollout(auth, "v3")
+    if rollout is None:
+        return
+    steps = rollout["steps"]
+    statuses = [step["status"] for step in steps]
+    record("m3 rollout to v3 failed", rollout["status"] == "failed", f"{took:.1f}s: {rollout['message']}")
+    record(
+        "m3 v3 failed on local-1 and the others were never started",
+        statuses == ["failed", "not_started", "not_started"],
+        f"{statuses}",
+    )
+    record(
+        "m3 local-2 and local-3 never got a command",
+        [step["command_id"] for step in steps[1:]] == [None, None],
+        f"command ids {[step['command_id'] for step in steps]}",
+    )
+    canary = steps[0]
+    record(
+        "m3 local-1 was rolled back to v2",
+        canary["rolled_back"] and container_tag("local-1") == "v2",
+        f"deploy {canary['deploy_seconds']}s, rollback {canary['rollback_seconds']}s, container on {container_tag('local-1')}",
+    )
+    untouched_after = {name: container_identity(name) for name in NODE_NAMES[1:]}
+    record("m3 local-2 and local-3 containers were not restarted", untouched_before == untouched_after, str(untouched_after))
+    health = {name: health_status(name) for name in NODE_NAMES}
+    record("m3 all 3 demo containers answer /health with 200", set(health.values()) == {200}, str(health))
+
+
+def check_m3(auth: str) -> None:
+    image = read_node_env("local-1")["APP_IMAGE"]
+    started = time.monotonic()
+    missing = pull_failures(image, ["v1", "v2", "v3"])
+    record(
+        "m3 demo images v1, v2 and v3 are pullable",
+        not missing,
+        f"{image} ({time.monotonic() - started:.1f}s)" if not missing
+        else f"missing {', '.join(missing)}: run scripts/build_demo_images.sh once, then re-run",
+    )
+    if missing:
+        return
+    seed, took = run_rollout(auth, "v1")
+    record("m3 start from v1 (seed rollout)", seed is not None and seed["status"] == "succeeded", f"{took:.1f}s")
+    if seed is None or seed["status"] != "succeeded":
+        return
+    check_rolled_out_to_v2(auth)
+    check_failed_rollout_to_v3(auth)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="FleetWatch end-to-end check")
     parser.add_argument("--only", choices=["m2", "m3"])
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(message)s")
-    if args.only == "m3":
-        logger.info("FAIL  m3 checks do not exist yet: they arrive with milestone M3")
-        return 1
-    if args.only is None:
-        logger.info("SKIP  m3 checks do not exist yet: they arrive with milestone M3")
 
     env_path = ROOT / "local" / "backend.env"
     if not env_path.exists():
@@ -124,8 +269,10 @@ def main() -> int:
         started = time.monotonic()
         ready, _ = poll_until(lambda: backend_is_up() and three_nodes_up(auth), 90)
         record("3 nodes UP", bool(ready), f"{time.monotonic() - started:.1f}s")
-        if ready:
+        if ready and args.only in (None, "m2"):
             check_m2(auth, down_after)
+        if ready and args.only in (None, "m3"):
+            check_m3(auth)
     finally:
         if runner is not None:
             runner.send_signal(signal.SIGTERM)

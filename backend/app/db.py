@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from enum import StrEnum
 
-from sqlalchemy import DateTime, Enum, Index, String, create_engine, text
+from sqlalchemy import DateTime, Enum, Index, String, Text, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.types import TypeDecorator
 
@@ -66,6 +66,86 @@ class Alert(Base):
     raised_at: Mapped[datetime] = mapped_column(UtcDateTime)
     cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     last_seen_at_raise: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+
+
+class RolloutStatus(StrEnum):
+    running = "running"
+    succeeded = "succeeded"
+    failed = "failed"
+
+
+class StepStatus(StrEnum):
+    pending = "pending"
+    in_progress = "in_progress"
+    succeeded = "succeeded"
+    skipped = "skipped"
+    failed = "failed"
+    timed_out = "timed_out"
+    not_started = "not_started"
+
+
+TERMINAL_STEP_STATUSES = frozenset(
+    {StepStatus.succeeded, StepStatus.skipped, StepStatus.failed, StepStatus.timed_out, StepStatus.not_started}
+)
+
+
+class CommandAction(StrEnum):
+    deploy = "deploy"
+
+
+class CommandStatus(StrEnum):
+    queued = "queued"
+    sent = "sent"
+    done = "done"
+
+
+class Rollout(Base):
+    __tablename__ = "rollouts"
+    __table_args__ = (
+        Index("ix_rollout_running", "status", unique=True, sqlite_where=text("status = 'running'")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tag: Mapped[str]
+    status: Mapped[RolloutStatus] = mapped_column(Enum(RolloutStatus, native_enum=False, create_constraint=True))
+    started_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    message: Mapped[str | None]
+
+
+class RolloutStep(Base):
+    __tablename__ = "rollout_steps"
+    __table_args__ = (
+        Index("ix_rollout_steps_position", "rollout_id", "position", unique=True),
+        Index("ix_rollout_steps_node", "rollout_id", "node_name", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rollout_id: Mapped[int]
+    position: Mapped[int]
+    node_name: Mapped[str]
+    status: Mapped[StepStatus] = mapped_column(Enum(StepStatus, native_enum=False, create_constraint=True))
+    started_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    deploy_seconds: Mapped[float | None]
+    rolled_back: Mapped[bool] = mapped_column(default=False)
+    rollback_seconds: Mapped[float | None]
+    error: Mapped[str | None]
+
+
+class Command(Base):
+    __tablename__ = "commands"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    node_name: Mapped[str]
+    action: Mapped[CommandAction] = mapped_column(Enum(CommandAction, native_enum=False, create_constraint=True))
+    tag: Mapped[str]
+    rollout_step_id: Mapped[int | None]
+    status: Mapped[CommandStatus] = mapped_column(Enum(CommandStatus, native_enum=False, create_constraint=True))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    sent_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    result_json: Mapped[str | None] = mapped_column(Text)
 
 
 def create_session_factory(database_path: str) -> sessionmaker:

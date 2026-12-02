@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FleetWatch: start rolling upgrade</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
+  .error { color: #c62828; font-weight: 600; }
+  input { padding: 0.4rem; font-size: 1rem; }
+  button { padding: 0.4rem 1rem; font-size: 1rem; }
+</style>
+</head>
+<body>
+<h1>Start rolling upgrade</h1>
+<p>Servers are upgraded one at a time in name order. A server that fails its health check is rolled back and the rollout stops.</p>
+{% if error %}
+<p class="error">{{ error }}</p>
+{% endif %}
+<form method="post" action="/rollouts">
+  <label>Image tag <input name="tag" value="{{ tag }}" placeholder="v2" required maxlength="64"></label>
+  <button type="submit">Start rolling upgrade</button>
+</form>
+<p><a href="/">Back to dashboard</a></p>
+</body>
+</html>

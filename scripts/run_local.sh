@@ -129,12 +129,25 @@ stop_agent() {
   stop_process "$1" agent agent.py
 }
 
+remove_app_containers() {
+  local name container existing
+  for name in "${AGENT_NAMES[@]}"; do
+    container="$(env_value "local/node-${name#local-}.env" APP_CONTAINER)"
+    existing="$(docker ps -aq --filter "name=^${container}\$")"
+    if [ -n "$existing" ]; then
+      docker rm -f "$container" > /dev/null
+      echo "removed container $container"
+    fi
+  done
+}
+
 stop_all() {
   local name
   for name in "${AGENT_NAMES[@]}"; do
     stop_agent "$name"
   done
   stop_process backend backend uvicorn
+  remove_app_containers
 }
 
 run_all() {

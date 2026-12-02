@@ -12,6 +12,9 @@
   .badge { padding: 0.15rem 0.6rem; border-radius: 0.8rem; color: #fff; font-weight: 600; font-size: 0.85rem; }
   .up { background: #2e7d32; }
   .down { background: #c62828; }
+  .succeeded, .skipped { color: #2e7d32; font-weight: 600; }
+  .failed, .timed_out { color: #c62828; font-weight: 600; }
+  .in_progress, .running { color: #e65100; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -68,5 +71,41 @@
   <tr><td colspan="5">No cleared alerts yet.</td></tr>
   {% endfor %}
 </table>
+<h2>Rollouts</h2>
+<p><a href="/rollouts/new">Start rolling upgrade</a></p>
+{% if rollouts %}
+{% set latest = rollouts[0] %}
+<h3>{{ 'Current rollout' if latest.status.value == 'running' else 'Latest rollout' }}: #{{ latest.id }} to {{ latest.tag }}
+  (<span class="{{ latest.status.value }}">{{ latest.status.value }}</span>)</h3>
+<table>
+  <tr><th>Order</th><th>Server</th><th>Status</th><th>Deploy seconds</th><th>Rolled back</th><th>Rollback seconds</th><th>Error</th></tr>
+  {% for step in latest.steps %}
+  <tr>
+    <td>{{ step.position }}</td>
+    <td>{{ step.node_name }}</td>
+    <td class="{{ step.status.value }}">{{ step.status.value }}</td>
+    <td>{{ '%.1f' % step.deploy_seconds if step.deploy_seconds is not none else '-' }}</td>
+    <td>{{ 'yes' if step.rolled_back else '-' }}</td>
+    <td>{{ '%.1f' % step.rollback_seconds if step.rollback_seconds is not none else '-' }}</td>
+    <td>{{ step.error or '-' }}</td>
+  </tr>
+  {% endfor %}
+</table>
+<h3>Last 10 rollouts</h3>
+<table>
+  <tr><th>#</th><th>Tag</th><th>Status</th><th>Started</th><th>Result</th></tr>
+  {% for rollout in rollouts %}
+  <tr>
+    <td>{{ rollout.id }}</td>
+    <td>{{ rollout.tag }}</td>
+    <td class="{{ rollout.status.value }}">{{ rollout.status.value }}</td>
+    <td>{{ rollout.started_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</td>
+    <td>{{ rollout.message or '-' }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No rollouts yet.</p>
+{% endif %}
 </body>
 </html>

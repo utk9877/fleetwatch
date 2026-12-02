@@ -3,18 +3,19 @@ import logging
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
+from typing import Literal
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import alerts, config
+from . import alerts, config, rollouts
 from .auth import require_admin, require_agent
-from .db import Alert, Node, create_session_factory
+from .db import Alert, Command, Node, create_session_factory
 from .notify import notify
 
 logger = logging.getLogger("fleetwatch")
@@ -35,6 +36,17 @@ class Heartbeat(BaseModel):
     agent_rss_mb: float
     agent_version: str
     sent_at: datetime
+
+
+class DeployResult(BaseModel):
+    status: Literal["succeeded", "failed"]
+    new_tag: str | None = None
+    restored_tag: str | None = None
+    rolled_back: bool = False
+    deploy_seconds: float | None = None
+    rollback_seconds: float | None = None
+    error: str | None = None
+    logs_tail: str | None = None
 
 
 def configure_logging() -> None:
@@ -64,6 +76,7 @@ def run_tick(sessions, settings: config.Settings) -> None:
     with sessions() as session:
         now = config.clock()
         messages = alerts.check_down(session, settings, now) + alerts.check_disk(session, settings, now)
+        messages += rollouts.advance(session, settings, now)
     for message in messages:
         notify(settings, message)
 
@@ -114,6 +127,38 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
         logger.info("heartbeat from %s cpu=%.1f%% mem=%.1f%%", node.name, node.cpu_percent, node.mem_percent)
         return {"status": "ok"}
 
+    @app.get("/api/agents/{name}/command", dependencies=[Depends(require_agent)])
+    def agent_command(name: str, session: Session = Depends(get_session)) -> dict:
+        command = rollouts.next_command(session, name, config.clock())
+        if command is None:
+            return {"command": None}
+        return {"command": {"id": command.id, "action": command.action, "tag": command.tag}}
+
+    @app.post("/api/agents/{name}/commands/{command_id}/result", dependencies=[Depends(require_agent)])
+    def command_result(
+        name: str, command_id: int, result: DeployResult, session: Session = Depends(get_session)
+    ) -> dict:
+        command = session.get(Command, command_id)
+        if command is None or command.node_name != name:
+            raise HTTPException(404, "no such command for this node")
+        stored = rollouts.store_result(session, command, result.model_dump(), config.clock())
+        logger.info("result for command %d from %s: %s", command_id, name, result.status)
+        return {"status": "stored" if stored else "ignored"}
+
+    @app.get("/rollouts/new", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
+    def new_rollout_form(request: Request):
+        return templates.TemplateResponse(request, "new_rollout.html", {"error": None, "tag": ""})
+
+    @app.post("/rollouts", dependencies=[Depends(require_admin)])
+    def create_rollout(request: Request, tag: str = Form(), session: Session = Depends(get_session)):
+        try:
+            message = rollouts.start_rollout(session, settings, tag, config.clock())
+        except rollouts.RolloutRejected as rejection:
+            context = {"error": str(rejection), "tag": tag}
+            return templates.TemplateResponse(request, "new_rollout.html", context, status_code=400)
+        notify(settings, message)
+        return RedirectResponse("/", status_code=303)
+
     @app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
     def dashboard(request: Request, session: Session = Depends(get_session)):
         now = config.clock()
@@ -134,7 +179,10 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
             {"alert": alert, "lasted": alerts.format_duration((alert.cleared_at - alert.raised_at).total_seconds())}
             for alert in cleared
         ]
-        context = {"rows": rows, "active_alerts": active, "cleared_alerts": cleared_rows}
+        context = {
+            "rows": rows, "active_alerts": active, "cleared_alerts": cleared_rows,
+            "rollouts": rollouts.recent_rollouts(session),
+        }
         return templates.TemplateResponse(request, "dashboard.html", context)
 
     @app.get("/api/state", dependencies=[Depends(require_admin)])
@@ -153,6 +201,7 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
             "alerts": [
                 {column: getattr(alert, column) for column in Alert.__table__.columns.keys()} for alert in active
             ],
+            "rollouts": rollouts.recent_rollouts(session),
         }
 
     return app

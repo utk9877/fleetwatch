@@ -1,0 +1,8 @@
+FROM python:3.12-slim
+ARG VERSION
+ARG BROKEN=0
+ENV VERSION=$VERSION BROKEN=$BROKEN
+WORKDIR /app
+COPY app.py .
+EXPOSE 8080
+CMD ["python", "app.py"]
