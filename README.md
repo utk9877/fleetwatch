@@ -68,15 +68,16 @@ every later server is never sent a command at all.
 
 ## Local quickstart (macOS)
 
-Needs Python 3.12 or 3.11, Docker Desktop, and a Docker Hub account for the demo images.
+Needs Python 3.12 or 3.11 and Docker Desktop. The demo images are already public on Docker Hub, so
+step 1 is only needed if you want to rebuild them under your own account.
 
 ```bash
 # 1. build and push the three demo images (once)
 docker login
-./scripts/build_demo_images.sh <your-dockerhub-user>
+./scripts/build_demo_images.sh utk9877
 
 # 2. point the agents at them
-#    set APP_IMAGE=docker.io/<your-dockerhub-user>/fleetwatch-demo in local/node-1.env,
+#    set APP_IMAGE=docker.io/utk9877/fleetwatch-demo in local/node-1.env,
 #    local/node-2.env and local/node-3.env (run_local.sh creates these from the .example files)
 
 # 3. start a backend and three agents
@@ -110,7 +111,7 @@ sudo ./scripts/install_agent.sh \
   --url http://<backend-ip>:8000 \
   --token <AGENT_TOKEN from above> \
   --name aws-1 \
-  --image docker.io/<your-dockerhub-user>/fleetwatch-demo \
+  --image docker.io/utk9877/fleetwatch-demo \
   --initial-tag v1
 ```
 
