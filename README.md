@@ -135,17 +135,17 @@ This doubles as the two-minute recording.
 
 ## Measured results
 
-From `/api/stats` after one full `scripts/e2e_local.py` run on 2026-12-02. Every figure carries its
-sample count, because most of these are a handful of observations rather than a benchmark.
+From `/api/stats` after one full `scripts/e2e_local.py` run on 2026-12-03, on this exact code. Every
+figure carries its sample count, because most of these are a handful of observations, not a benchmark.
 
 | Figure | Samples | Median | Max |
 |---|---|---|---|
-| Down detection | 1 | 46.73 s | 46.73 s |
-| Rollout duration (succeeded) | 2 | 34.37 s | 34.52 s |
-| Deploy per server | 7 | 7.00 s | 22.90 s |
-| Rollback | 1 | 2.30 s | 2.30 s |
-| Agent CPU | 3 nodes | 0.2 % | — |
-| Agent memory (RSS) | 3 nodes | 24.9 MB | — |
+| Down detection | 1 | 46.77 s | 46.77 s |
+| Rollout duration (succeeded) | 2 | 35.34 s | 36.14 s |
+| Deploy per server | 7 | 6.60 s | 22.40 s |
+| Rollback | 1 | 2.40 s | 2.40 s |
+| Agent CPU | 3 nodes | 0.23 % (mean) | 0.3 % |
+| Agent memory (RSS) | 3 nodes | 24.6 MB (mean) | 25.2 MB |
 
 **How these were produced, and what they do not mean.** Three agents and one backend on a single
 MacBook, pulling real images from Docker Hub over a home connection, against local SQLite. These are
@@ -154,13 +154,13 @@ not EC2 numbers and not a benchmark; they are what one real run did.
 - **Down detection is a floor, not an achievement.** It is `DOWN_AFTER_SECONDS` (45 s) plus up to one
   2 s tick, measured from the server's last heartbeat. It cannot be faster than 45 s by design, and the
   only way to improve it is to lower the threshold and accept false alarms.
-- **The 22.90 s deploy maximum is the failed `v3` attempt,** which spends 10 health-check retries 2 s
+- **The 22.40 s deploy maximum is the failed `v3` attempt,** which spends 10 health-check retries 2 s
   apart before giving up. It is a timeout budget, not a slow deploy. `deploy_seconds` counts every
   attempt, failures included, so the maximum and the median describe different things.
 - **Rollout duration counts succeeded rollouts only.** A failed rollout stops partway, so including it
   would average two unlike quantities.
 - Deploy time is dominated by the image pull. Against a registry on the same host the same deploys took
-  about 2.5 s instead of 7 s.
+  about 2.5 s instead of 6.6 s.
 
 ## Security notes
 
