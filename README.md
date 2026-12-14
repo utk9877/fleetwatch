@@ -108,14 +108,16 @@ sudo ./scripts/install_backend.sh --discord-webhook 'https://discord.com/api/web
 
 # on each agent instance: clone the repo, then
 sudo ./scripts/install_agent.sh \
-  --url http://<backend-ip>:8000 \
+  --url http://<backend-private-ip>:8000 \
   --token <AGENT_TOKEN from above> \
   --name aws-1 \
   --image docker.io/utk9877/fleetwatch-demo \
   --initial-tag v1
 ```
 
-Open port 8000 to your own IP only, and port 22 for SSH. Agents need **no** inbound port.
+On the backend's security group, open port 8000 to your own IP and to the agents' security group, and
+port 22 for SSH. Give the agents the backend's **private** IP in `--url`, so their traffic stays inside
+the VPC and matches that rule. Agents need **no** inbound port.
 Watch either service with `journalctl -u fleetwatch-backend -f` or `journalctl -u fleetwatch-agent -f`.
 Run the checklist at the end of this file on the first install.
 
