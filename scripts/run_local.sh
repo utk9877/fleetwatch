@@ -96,8 +96,7 @@ start_backend() {
       --app-dir backend --host 127.0.0.1 --port 8000
   ) > state/backend/backend.log 2>&1 &
   echo $! > "$(pid_file backend backend)"
-  local attempt
-  for attempt in $(seq 1 60); do
+  for _ in $(seq 1 60); do
     if curl -fsS "$BACKEND_URL/healthz" > /dev/null 2>&1; then
       return 0
     fi
